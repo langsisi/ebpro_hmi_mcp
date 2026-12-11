@@ -51,8 +51,8 @@ def main() -> int:
         name, _, raw = item.partition("=")
         value: object = int(raw) if raw.strip().lstrip("-").isdigit() else raw.strip()
         fields.append((name.strip(), value))
-    if not fields:
-        print("需要 --字段")
+    if not fields and not opts.get("宽度"):
+        print("需要 --字段 或 --宽度")
         return 2
 
     doc = Document.load(project)
@@ -78,6 +78,11 @@ def main() -> int:
         only_digits = (int(parts[0]), int(parts[1]))
         print(f"只处理当前位数为 {only_digits} 的控件")
 
+    # --宽度 54：保持控件中心不变，把宽度调整为指定值（左右对称扩展/收缩）
+    target_width = opts.get("宽度")
+    if target_width:
+        print(f"同时把宽度统一为 {target_width}")
+
     changed = 0
     for w in widgets:
         if only_digits is not None and (w.int_digits, w.frac_digits) != only_digits:
@@ -93,6 +98,13 @@ def main() -> int:
             for key in [k for k in w.fields if k.startswith("placeholder")]:
                 doc.set(w, key, target)
         print(f"  {w.description or '<无描述>':<30} 0x{w.offset:08X}  {w.type_name}")
+        if target_width and "rect.left" in w.fields and "rect.right" in w.fields:
+            left = w.fields["rect.left"].value
+            right = w.fields["rect.right"].value
+            width = int(target_width)
+            new_left = (left + right) // 2 - width // 2
+            doc.set(w, "rect.left", new_left)
+            doc.set(w, "rect.right", new_left + width)
     print(f"实际修改 {changed} 个控件")
     print("保存:", doc.save(out_path))
     return 0

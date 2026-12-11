@@ -18,7 +18,7 @@ from dataclasses import dataclass, field as dc_field
 from typing import Any
 
 from .carchive import CArchiveError, Reader
-from .fields import CODEC_CSTRINGW, CODEC_F64X4, CODEC_U8, CODEC_WSTRING, Field
+from .fields import CODEC_CSTRINGW, CODEC_F64X4, CODEC_I32, CODEC_U8, CODEC_WSTRING, Field
 
 # ---- CPartObject 控件类型码 ----
 PART_TEXT = 0x15
@@ -126,6 +126,12 @@ class FieldReader:
         start = self.ar.pos
         value = self.ar.read_u8()
         self.fields.append(Field(self.prefix + name, start, self.ar.pos, CODEC_U8, value))
+        return value
+
+    def i32(self, name: str) -> int:
+        start = self.ar.pos
+        value = self.ar.read_i32()
+        self.fields.append(Field(self.prefix + name, start, self.ar.pos, CODEC_I32, value))
         return value
 
 
@@ -369,7 +375,12 @@ class CBaseObjectData:
         ar.read_u32()  # aux_136
         inst.aux_rect = (ar.read_i32(), ar.read_i32(), ar.read_i32(), ar.read_i32())
         ar.read_u32()  # aux_156
-        inst.rect = (ar.read_i32(), ar.read_i32(), ar.read_i32(), ar.read_i32())
+        inst.rect = (
+            fr.i32("rect.left"),
+            fr.i32("rect.top"),
+            fr.i32("rect.right"),
+            fr.i32("rect.bottom"),
+        )
         inst.fill_lock_flags = ar.read_u8()
         for _ in range(3):  # state_colors
             ar.read_u32()
