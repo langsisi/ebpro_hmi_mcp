@@ -12,12 +12,13 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field as dc_field
 from typing import Iterator
 
 from .carchive import CArchiveError, Reader
 from .container import ContainerInfo
-from .fields import Field
+from .fields import CODEC_CSTRINGW, Field
 from .objects import (
     CBaseObjectData,
     CPartObject,
@@ -101,7 +102,8 @@ def _parse_part(stream: bytes, info: ContainerInfo, type_offset: int) -> CPartOb
             0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E,
         ):
             return None
-    if not part.description and not any(s.tag_name for s in part.slots):
+    has_addr = any(s.tag_name or (s.address_str and s.address_str != "0") for s in part.slots)
+    if not part.description and not has_addr:
         return None
     if not _is_meaningful(part.description):
         return None
@@ -246,7 +248,7 @@ def locate_contains(
                 part = _parse_part(stream, info, type_off)
                 if part is not None and part.description == desc:
                     seen.add(type_off)
-                    found.append(_make_widget(part, type_off))
+                    found.append(_make_widget(part, type_off, stream))
         pos = stream.find(needle, pos + 1)
     return found
 
@@ -269,12 +271,33 @@ def _find_magic_before(stream: bytes, pos: int, needle_chars: int, max_back: int
     return None
 
 
-def _make_widget(part: CPartObject, offset: int) -> Widget:
+PLACEHOLDER_RE = re.compile(r"^#+\.#+$")
+
+
+def _make_widget(part: CPartObject, offset: int, stream: bytes | None = None) -> Widget:
+    fields = {f.path: f for f in part.fields}
+    if stream is not None:
+        # 数值控件的显示占位符（"###.#"）是控件内的 CStringW 状态标签文本，
+        # 画面显示的位数由它决定，而不是 int_digits/frac_digits。
+        fd = next((f for f in part.fields if f.path == "frac_digits"), None)
+        if fd is not None:
+            hi = min(len(stream), fd.start + 800)
+            pos = stream.find(CSTRINGW_MAGIC, fd.start)
+            idx = 0
+            while 0 <= pos < hi:
+                n = stream[pos + 3] if pos + 3 < len(stream) else 0
+                if 0 < n < 0xFF:
+                    text = stream[pos + 4 : pos + 4 + n * 2].decode("utf-16-le", errors="ignore")
+                    if PLACEHOLDER_RE.match(text):
+                        path = f"placeholder{idx}"
+                        fields[path] = Field(path, pos, pos + 4 + n * 2, CODEC_CSTRINGW, text)
+                        idx += 1
+                pos = stream.find(CSTRINGW_MAGIC, pos + 1)
     return Widget(
         offset=offset,
         part_type=part.part_type,
         description=part.description,
-        fields={f.path: f for f in part.fields},
+        fields=fields,
         slots=part.slots,
         limits=part.type_params.get("limits"),
         data_format=part.type_params.get("data_format", 0),
@@ -306,7 +329,65 @@ def _widget_at_text(
     expected = stream[data_start : data_start + nchars * 2].decode("utf-16-le", errors="ignore")
     if part.description != expected:
         return None
-    return _make_widget(part, type_off)
+    return _make_widget(part, type_off, stream)
+
+
+def parse_at(stream: bytes, info: ContainerInfo, type_offset: int) -> Widget | None:
+    """按类型字节偏移重新解析一个控件（用于改后校验，不依赖描述文本）。"""
+    part = _parse_part(stream, info, type_offset)
+    return _make_widget(part, type_offset, stream) if part is not None else None
+
+
+def find_windows(stream: bytes) -> list[tuple[int, str]]:
+    """枚举所有窗口记录：返回 [(标题数据偏移, 标题)]，按偏移升序。"""
+    out: list[tuple[int, str]] = []
+    for off, text in iter_cstring_offsets(stream):
+        if _looks_like_window_title(stream, None, off):  # type: ignore[arg-type]
+            out.append((off + 4, text))
+    return out
+
+
+def locate_in_range(
+    stream: bytes,
+    info: ContainerInfo,
+    start: int,
+    end: int,
+    part_types: tuple[int, ...] | None = None,
+) -> list[Widget]:
+    """在 [start, end) 字节区间内枚举控件（用于按窗口页面定位）。"""
+    found: list[Widget] = []
+    pos = stream.find(CSTRINGW_MAGIC, start)
+    while 0 <= pos < end:
+        if pos >= 1:
+            part_type = stream[pos - 1]
+            if PART_TYPE_MIN <= part_type <= PART_TYPE_MAX and (part_types is None or part_type in part_types):
+                part = _parse_part(stream, info, pos - 1)
+                if part is not None and part.part_type == part_type:
+                    found.append(_make_widget(part, pos - 1, stream))
+        pos = stream.find(CSTRINGW_MAGIC, pos + 1)
+    return found
+
+
+def locate_in_window(
+    stream: bytes,
+    info: ContainerInfo,
+    title: str,
+    part_types: tuple[int, ...] | None = None,
+) -> list[Widget]:
+    """按窗口标题定位该页内的控件；标题支持部分文字。"""
+    windows = find_windows(stream)
+    # 先尝试精确标题，避免 "xxx" 误命中 "xxx2"
+    matches = [(i, off) for i, (off, text) in enumerate(windows) if text == title]
+    if not matches:
+        matches = [(i, off) for i, (off, text) in enumerate(windows) if title in text]
+    if not matches:
+        raise ValueError(f"没有标题包含 {title!r} 的窗口")
+    if len(matches) > 1:
+        names = [windows[i][1] for i, _ in matches]
+        raise ValueError(f"标题 {title!r} 命中多个窗口: {names}")
+    idx, start = matches[0]
+    end = windows[idx + 1][0] if idx + 1 < len(windows) else len(stream)
+    return locate_in_range(stream, info, start, end, part_types)
 
 
 def locate_by_text(

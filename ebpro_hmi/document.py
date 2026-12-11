@@ -59,6 +59,10 @@ class Document:
             return anchor.locate_by_tag(self.stream, self.info, tag, limit=limit)
         raise DocumentError("需要 description 或 tag 之一")
 
+    def locate_window(self, title: str, *, part_types: tuple[int, ...] | None = None) -> list[Widget]:
+        """按窗口标题定位该页内的控件（用于控件没有描述的场景）。"""
+        return anchor.locate_in_window(self.stream, self.info, title, part_types)
+
     # ---- 改写 ----
 
     def set(self, widget: Widget, name: str, value: Any) -> None:
@@ -115,12 +119,21 @@ class Document:
         }
 
     def _verify(self, new_stream: bytes) -> None:
+        delta = len(new_stream) - len(self.stream)
         for offset, edit in self.edits.items():
             new_desc = edit.fields.get("description", (None, edit.description))[1]
-            hits = anchor.locate_by_text(new_stream, self.info, new_desc, limit=50)
-            if not hits:
-                raise DocumentError(f"改写后找不到控件（描述={new_desc!r}）")
-            target = min(hits, key=lambda w: abs(w.offset - offset))
+            if new_desc:
+                hits = anchor.locate_by_text(new_stream, self.info, new_desc, limit=50)
+                if not hits:
+                    raise DocumentError(f"改写后找不到控件（描述={new_desc!r}）")
+                target = min(hits, key=lambda w: abs(w.offset - offset))
+            else:
+                # 控件没有描述：按偏移重新解析
+                target = anchor.parse_at(new_stream, self.info, offset) or anchor.parse_at(
+                    new_stream, self.info, offset + delta
+                )
+                if target is None:
+                    raise DocumentError(f"改写后无法在偏移 0x{offset:X} 重新解析控件")
             for name, (_field, value) in edit.fields.items():
                 actual = target.fields[name].value if name in target.fields else None
                 expected = tuple(value) if isinstance(value, tuple) else value
