@@ -56,8 +56,13 @@ def main() -> int:
         return 2
 
     doc = Document.load(project)
-    widgets = doc.locate_window(title, part_types=types)
-    print(f"窗口 {title!r} 内控件 {len(widgets)} 个")
+    titles = [t.strip() for t in title.replace("，", ",").split(",") if t.strip()]
+    widgets = []
+    for name in titles:
+        found = doc.locate_window(name, part_types=types)
+        print(f"窗口 {name!r} 内控件 {len(found)} 个")
+        widgets.extend(found)
+    print(f"合计 {len(widgets)} 个")
     if not widgets:
         return 1
 
