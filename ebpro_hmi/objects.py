@@ -638,12 +638,12 @@ class CPartObject(CObjectBase):
         ver = ar.archive_version
         self.description = fr.cstring("description")
         if ver >= 0x5A:
-            ar.read_u8()  # b_420
+            fr.u8("op_log_enabled")  # b_420: 操作记录启用 1/0
         if 0x14B <= ver < 0x1B0:
             ar.read_u8()
             fr.cstring("security_str1")
         elif ver >= 0x1B0:
-            ar.read_u8()  # security_flags
+            fr.u8("op_log_source")  # security_flags: 操作记录描述来源 4=元件描述 6=自定义
             fr.wstring("security_str1")
             ar.read_u16()  # security_ver
             fr.wstring("security_str2")
