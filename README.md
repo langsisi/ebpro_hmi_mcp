@@ -16,7 +16,7 @@
 |------|------|------|
 | `hmi_open` | 打开工程，返回容器格式、EBPro 版本、archive 版本、是否加密、文件大小 | 初始化会话 |
 | `hmi_find_widgets` | 按描述或标签/地址查找控件，返回控件类型、6 个地址槽、范围上下限、可改字段清单 | 查询定位 |
-| `hmi_set_widgets` | 批量修改字段：`tag`、`limits`、`new_description`、`device` 或 `fields` 指定任意字段 | 批量编辑 |
+| `hmi_set_widgets` | 批量修改字段：`tag`、`limits`、`new_description`、`device` 或 `fields` 指定任意字段（含 `op_log_enabled`、`op_log_source`、`security_str2`） | 批量编辑 |
 | `hmi_apply_csv` | 按 CSV 批量修改（列：描述,标签,设备下限,设备上限,输入下限,输入上限,新描述） | CSV 导入 |
 | `hmi_save` | 另存为新工程文件；写盘前用新流重新定位被改控件并逐字段比对 | 安全保存 |
 | `hmi_verify` | 只读自检：解析 → 重新打包 → 与原始文件逐字节比对 | 数据校验 |
@@ -29,6 +29,8 @@
 - ✅ 修改范围上下限（`-50,50,0,9999` → `-100,100,0,200`）
 - ✅ 按窗口名称整页批量修改格式（小数位数 + 显示占位符同步）
 - ✅ 位数加宽后自动调整控件宽度（保持中心对称）
+- ✅ 批量设置控件描述（`description`），供画面与操作记录引用
+- ✅ 批量启用/禁用**操作记录**，描述来源可设为「元件描述」或「自定义文字」
 
 ---
 
@@ -47,6 +49,10 @@
 | `device_frac_digits` | 设备端小数位数 | 数值输入/显示 |
 | `data_format` | 资料格式 | 数值输入/显示 |
 | `rect.left/top/right/bottom` | 控件矩形区域 | 全部 |
+| `op_log_enabled` | 是否启用操作记录：`1` 启用 / `0` 禁用 | 开关、按钮等通用控件 |
+| `op_log_source` | 操作记录描述来源：`4` 元件描述 / `6` 自定义 | 同上 |
+| `security_str2` | 操作记录「自定义」来源时显示的文字（UTF-8） | 同上 |
+| `security_str1` | 操作记录标签名（EBPro 自动生成，一般不改动） | 同上 |
 
 ### 支持的控件类型
 
@@ -108,6 +114,7 @@ tools/
   batch_digits.py      - 批量改小数点位数
   list_windows.py      - 列出所有窗口及控件数量
   window_set.py        - 按窗口名称批量改字段
+  set_oplog.py         - 按窗口批量设置操作记录（启用/来源/自定义文字）
   probe_container.py   - 容器自检
   test_mcp.py          - MCP 冒烟测试
   dump_head.py / dump_obj.py / trace_*.py - 诊断工具
@@ -152,6 +159,35 @@ python tools/window_set.py 工程.cmtp out\new.cmtp --窗口 "A腔参数设置" 
 # 保持中心不变，把宽度统一为 54
 python tools/window_set.py 工程.cmtp out\new.cmtp --窗口 "A腔温度修正_1" --类型 "1E" --宽度 54
 ```
+
+### 设置控件描述
+
+```powershell
+# 单个控件：按描述定位后改描述
+python tools/set_field.py 工程.cmtp out\new.cmtp --描述 "旧描述" --新描述 "新描述"
+
+# 整页控件统一改描述（会覆盖该页所有匹配类型的控件）
+python tools/window_set.py 工程.cmtp out\new.cmtp --窗口 "手动操作-腔体门" --类型 "1B" --字段 "description=手动操作开关"
+```
+
+### 设置操作记录
+
+操作记录（Operation Log）是控件属性里的选项：启用后，操作会记入历史记录；显示文字可选「元件描述」或「自定义」。
+对应字段：`op_log_enabled`（1/0）、`op_log_source`（4=元件描述，6=自定义）、`security_str2`（自定义文字）。
+
+```powershell
+# 整页所有开关：启用操作记录，来源改为元件描述，并清空自定义文字
+python tools/set_oplog.py 工程.cmtp out\new.cmtp --窗口 "手动操作-腔体门" --类型 "1B" --启用 1 --来源 元件描述 --清空文本 1
+
+# 只处理地址含关键字的控件（如只处理关门按钮），禁用操作记录
+python tools/set_oplog.py 工程.cmtp out\new.cmtp --窗口 "手动操作-腔体门" --类型 "1B" --地址 "CylManClose" --启用 0
+
+# 来源改为自定义，并指定显示文字
+python tools/set_oplog.py 工程.cmtp out\new.cmtp --窗口 "手动操作-腔体门" --类型 "1B" --来源 自定义 --文本 "A腔门开"
+```
+
+> 不填的参数表示不改动。PowerShell 下清空文字请用 `--清空文本 1`（直接传空字符串会丢失参数）。
+> 想让操作记录显示“元件描述”，需先给控件设置 `description`，否则记录里该字段为空。
 
 ### 列出所有窗口
 
