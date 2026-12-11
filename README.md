@@ -31,6 +31,7 @@
 - ✅ 位数加宽后自动调整控件宽度（保持中心对称）
 - ✅ 批量设置控件描述（`description`），供画面与操作记录引用
 - ✅ 批量启用/禁用**操作记录**，描述来源可设为「元件描述」或「自定义文字」
+- ✅ 批量修改**资料取样**（存盘）通道的小数点位数
 
 ---
 
@@ -115,6 +116,7 @@ tools/
   list_windows.py      - 列出所有窗口及控件数量
   window_set.py        - 按窗口名称批量改字段
   set_oplog.py         - 按窗口批量设置操作记录（启用/来源/自定义文字）
+  set_sampling.py      - 批量修改资料取样通道的小数点位数
   probe_container.py   - 容器自检
   test_mcp.py          - MCP 冒烟测试
   dump_head.py / dump_obj.py / trace_*.py - 诊断工具
@@ -188,6 +190,22 @@ python tools/set_oplog.py 工程.cmtp out\new.cmtp --窗口 "手动操作-腔体
 
 > 不填的参数表示不改动。PowerShell 下清空文字请用 `--清空文本 1`（直接传空字符串会丢失参数）。
 > 想让操作记录显示“元件描述”，需先给控件设置 `description`，否则记录里该字段为空。
+
+### 修改资料取样（存盘）小数位数
+
+资料取样不是画面控件，每个存盘条目下有一张通道表（每个通道 11 字节：资料格式、整数位数、**小数位数**等）。
+工具按 `01 00 03 00 00 00` + 11 字节等距重复识别通道表，只改小数位那 2 字节。
+
+```powershell
+# 先只读查看有几张表、各条数、当前小数位分布
+python tools/set_sampling.py 工程.cmtp --只读
+
+# 全部表的通道小数位统一改为 2 位
+python tools/set_sampling.py 工程.cmtp out\new.cmtp --位数 2
+
+# 只改第 1 张表（A腔温度存盘）
+python tools/set_sampling.py 工程.cmtp out\new.cmtp --位数 2 --表 "1"
+```
 
 ### 列出所有窗口
 
