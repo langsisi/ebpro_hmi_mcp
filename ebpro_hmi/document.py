@@ -1,0 +1,129 @@
+"""工程文档：按需定位控件 → 记录字段跨度改写 → 保存并自校验。
+
+保存闸门：
+    1. 未修改时，重新打包必须与原始文件逐字节一致；
+    2. 有修改时，只替换登记过的字段跨度，其余字节原样保留；
+    3. 写盘前用新流重新定位被改控件，逐字段比对必须等于期望值。
+"""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass, field as dc_field
+from typing import Any, Iterable
+
+from . import anchor, container
+from .anchor import Widget
+from .fields import Field, apply_patches
+
+
+class DocumentError(ValueError):
+    pass
+
+
+@dataclass
+class _Edit:
+    description: str
+    fields: dict[str, tuple[Field, Any]] = dc_field(default_factory=dict)
+
+
+@dataclass
+class Document:
+    raw: bytes
+    info: container.ContainerInfo
+    stream: bytes
+    edits: dict[int, _Edit] = dc_field(default_factory=dict)
+
+    # ---- 加载 ----
+
+    @classmethod
+    def load(cls, path: str) -> "Document":
+        with open(path, "rb") as f:
+            raw = f.read()
+        stream, info = container.unpack(raw)
+        return cls(raw=raw, info=info, stream=stream)
+
+    # ---- 定位 ----
+
+    def locate(
+        self,
+        *,
+        description: str | None = None,
+        tag: str | None = None,
+        limit: int = 200,
+    ) -> list[Widget]:
+        if description:
+            return anchor.locate_by_text(self.stream, self.info, description, limit=limit)
+        if tag:
+            return anchor.locate_by_tag(self.stream, self.info, tag, limit=limit)
+        raise DocumentError("需要 description 或 tag 之一")
+
+    # ---- 改写 ----
+
+    def set(self, widget: Widget, name: str, value: Any) -> None:
+        if name not in widget.fields:
+            raise DocumentError(f"控件没有字段 {name!r}，可用: {sorted(widget.fields)}")
+        field = widget.fields[name]
+        field.encode(value)  # 立即校验编码
+        edit = self.edits.setdefault(widget.offset, _Edit(widget.description))
+        edit.fields[name] = (field, value)
+
+    def set_tag(self, widget: Widget, slot: int, tag: str) -> None:
+        self.set(widget, f"slot{slot}.tag", tag)
+
+    def set_limits(self, widget: Widget, limits: Iterable[float]) -> None:
+        values = tuple(float(v) for v in limits)
+        if len(values) != 4:
+            raise DocumentError("范围上下限需要 4 个值: 设备下限, 设备上限, 输入下限, 输入上限")
+        self.set(widget, "limits", values)
+
+    def set_description(self, widget: Widget, text: str) -> None:
+        self.set(widget, "description", text)
+
+    # ---- 保存 ----
+
+    def patches(self) -> list[tuple[int, int, bytes]]:
+        out = []
+        for edit in self.edits.values():
+            for field, value in edit.fields.values():
+                out.append((field.start, field.end, field.encode(value)))
+        return out
+
+    def build_stream(self) -> bytes:
+        if not self.edits:
+            return self.stream
+        return apply_patches(self.stream, self.patches())
+
+    def save(self, out_path: str) -> dict[str, Any]:
+        new_stream = self.build_stream()
+        if self.edits:
+            self._verify(new_stream)
+        elif container.pack(self.stream, self.info) != self.raw:
+            raise DocumentError("未修改但重新打包与原始文件不一致，已中止")
+
+        out = container.pack(new_stream, self.info)
+        with open(out_path, "wb") as f:
+            f.write(out)
+        return {
+            "out_path": out_path,
+            "bytes": len(out),
+            "changed_widgets": len(self.edits),
+            "changed_fields": sum(len(e.fields) for e in self.edits.values()),
+            "stream_delta": len(new_stream) - len(self.stream),
+            "sha256": hashlib.sha256(out).hexdigest(),
+        }
+
+    def _verify(self, new_stream: bytes) -> None:
+        for offset, edit in self.edits.items():
+            new_desc = edit.fields.get("description", (None, edit.description))[1]
+            hits = anchor.locate_by_text(new_stream, self.info, new_desc, limit=50)
+            if not hits:
+                raise DocumentError(f"改写后找不到控件（描述={new_desc!r}）")
+            target = min(hits, key=lambda w: abs(w.offset - offset))
+            for name, (_field, value) in edit.fields.items():
+                actual = target.fields[name].value if name in target.fields else None
+                expected = tuple(value) if isinstance(value, tuple) else value
+                if actual != expected:
+                    raise DocumentError(
+                        f"改写后字段不一致: 描述={new_desc!r} 字段={name} 期望={value!r} 实际={actual!r}"
+                    )
