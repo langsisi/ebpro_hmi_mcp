@@ -69,7 +69,20 @@ def main() -> int:
     field_map = dict(fields)
     int_d = field_map.get("int_digits")
     frac_d = field_map.get("frac_digits")
+
+    # --筛选 "3,1"：只改当前位数为 (3,1) 的控件，其余保持原样
+    only_digits: tuple[int, int] | None = None
+    raw_filter = opts.get("筛选")
+    if raw_filter:
+        parts = [x.strip() for x in raw_filter.split(",")]
+        only_digits = (int(parts[0]), int(parts[1]))
+        print(f"只处理当前位数为 {only_digits} 的控件")
+
+    changed = 0
     for w in widgets:
+        if only_digits is not None and (w.int_digits, w.frac_digits) != only_digits:
+            continue
+        changed += 1
         for name, value in fields:
             # 控件没有该字段时跳过（同页可能有不同类型的控件）
             if name not in w.fields:
@@ -80,6 +93,7 @@ def main() -> int:
             for key in [k for k in w.fields if k.startswith("placeholder")]:
                 doc.set(w, key, target)
         print(f"  {w.description or '<无描述>':<30} 0x{w.offset:08X}  {w.type_name}")
+    print(f"实际修改 {changed} 个控件")
     print("保存:", doc.save(out_path))
     return 0
 
