@@ -50,10 +50,11 @@ class Document:
         *,
         description: str | None = None,
         tag: str | None = None,
-        limit: int = 200,
+        limit: int = 500,
     ) -> list[Widget]:
+        """描述支持部分文字（子串），按字节搜索命中，不会全量扫描。"""
         if description:
-            return anchor.locate_by_text(self.stream, self.info, description, limit=limit)
+            return anchor.locate_contains(self.stream, self.info, description, limit=limit)
         if tag:
             return anchor.locate_by_tag(self.stream, self.info, tag, limit=limit)
         raise DocumentError("需要 description 或 tag 之一")

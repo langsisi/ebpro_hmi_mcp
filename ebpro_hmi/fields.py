@@ -22,6 +22,7 @@ CSTRINGW_MAGIC = b"\xff\xfe\xff"
 CODEC_CSTRINGW = "cstringw"  # MFC CStringW: FF FE FF + u8/u16 字符数 + UTF-16LE
 CODEC_WSTRING = "wstring"  # std::wstring: u16 UTF-8 字节数 + UTF-8
 CODEC_F64X4 = "f64x4"  # 4 × f64 (范围上下限)
+CODEC_U8 = "u8"  # 单字节枚举/位数字段（资料格式、小数点位数…）
 
 
 class FieldError(ValueError):
@@ -77,6 +78,11 @@ class Field:
             return encode_std_wstring(value)
         if self.codec == CODEC_F64X4:
             return encode_f64x4(value)
+        if self.codec == CODEC_U8:
+            iv = int(value)
+            if not (0 <= iv <= 255):
+                raise FieldError(f"{self.path}: 需要 0..255 的整数, 收到 {value!r}")
+            return bytes([iv])
         raise FieldError(f"{self.path}: 未知编码 {self.codec}")
 
 

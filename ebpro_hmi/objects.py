@@ -18,7 +18,7 @@ from dataclasses import dataclass, field as dc_field
 from typing import Any
 
 from .carchive import CArchiveError, Reader
-from .fields import CODEC_CSTRINGW, CODEC_F64X4, CODEC_WSTRING, Field
+from .fields import CODEC_CSTRINGW, CODEC_F64X4, CODEC_U8, CODEC_WSTRING, Field
 
 # ---- CPartObject 控件类型码 ----
 PART_TEXT = 0x15
@@ -120,6 +120,12 @@ class FieldReader:
         start = self.ar.pos
         value = (self.ar.read_f64(), self.ar.read_f64(), self.ar.read_f64(), self.ar.read_f64())
         self.fields.append(Field(self.prefix + name, start, self.ar.pos, CODEC_F64X4, value))
+        return value
+
+    def u8(self, name: str) -> int:
+        start = self.ar.pos
+        value = self.ar.read_u8()
+        self.fields.append(Field(self.prefix + name, start, self.ar.pos, CODEC_U8, value))
         return value
 
 
@@ -787,10 +793,10 @@ class CPartObject(CObjectBase):
                 if lf & 1:
                     ar.read_guid()
         elif t in (PART_NUMERIC_INPUT, PART_NUMERIC_DISPLAY):
-            tp["data_format"] = ar.read_u8()
-            tp["device_frac_digits"] = ar.read_u8()
-            tp["int_digits"] = ar.read_u8()
-            tp["frac_digits"] = ar.read_u8()
+            tp["data_format"] = fr.u8("data_format")
+            tp["device_frac_digits"] = fr.u8("device_frac_digits")
+            tp["int_digits"] = fr.u8("int_digits")
+            tp["frac_digits"] = fr.u8("frac_digits")
             tp["limits"] = fr.f64x4("limits")
             self.slots[3].reg_type = ar.read_u8()
             self.slots[3].address_str = fr.cstring("slot3.address")

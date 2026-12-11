@@ -220,6 +220,55 @@ def key_offset(widget: Widget) -> int:
     return widget.offset
 
 
+def locate_contains(
+    stream: bytes, info: ContainerInfo, text: str, *, limit: int = 500
+) -> list[Widget]:
+    """按描述**子串**搜索控件（用于"A腔*1区腔内控制温度补偿输入"这类批量场景）。"""
+    if not text:
+        return []
+    needle = text.encode("utf-16-le")
+    found: list[Widget] = []
+    seen: set[int] = set()
+    pos = stream.find(needle)
+    while pos >= 0 and len(found) < limit:
+        magic = _find_magic_before(stream, pos, len(text))
+        if magic is not None:
+            count = stream[magic + 3]
+            desc_start = magic + 4
+            desc = stream[desc_start : desc_start + count * 2].decode("utf-16-le", errors="ignore")
+            type_off = magic - 1
+            if (
+                type_off >= 0
+                and text in desc
+                and PART_TYPE_MIN <= stream[type_off] <= PART_TYPE_MAX
+                and type_off not in seen
+            ):
+                part = _parse_part(stream, info, type_off)
+                if part is not None and part.description == desc:
+                    seen.add(type_off)
+                    found.append(_make_widget(part, type_off))
+        pos = stream.find(needle, pos + 1)
+    return found
+
+
+def _find_magic_before(stream: bytes, pos: int, needle_chars: int, max_back: int = 400) -> int | None:
+    """从命中点向前定位描述 CStringW 的起点（magic 位置）。"""
+    for back in range(4, max_back + 1):
+        magic = pos - back
+        if magic < 0:
+            break
+        if stream[magic : magic + 3] != CSTRINGW_MAGIC:
+            continue
+        count = stream[magic + 3]
+        if not (0 < count < 0xFF):
+            continue
+        # 描述总长必须覆盖到命中点之后
+        if count * 2 < (pos - (magic + 4)) + needle_chars * 2:
+            continue
+        return magic
+    return None
+
+
 def _make_widget(part: CPartObject, offset: int) -> Widget:
     return Widget(
         offset=offset,

@@ -37,6 +37,10 @@
 | `slot0.tag` ~ `slot5.tag` | 各地址槽的用户标签（tag_type=2 时生效） | 全部 |
 | `slotN.device_name` | 该槽绑定的 PLC 设备名 | 全部 |
 | `limits` | 范围上下限 `[设备下限, 设备上限, 输入下限, 输入上限]` | 数值输入 0x1D / 数值显示 0x1E |
+| `int_digits` | 小数点以上位数 | 数值输入 0x1D / 数值显示 0x1E |
+| `frac_digits` | 小数点以下位数 | 数值输入 0x1D / 数值显示 0x1E |
+| `device_frac_digits` | 设备端小数位数 | 数值输入 0x1D / 数值显示 0x1E |
+| `data_format` | 资料格式（7 = 16-bit Signed） | 数值输入 0x1D / 数值显示 0x1E |
 | `slotN.data_width` | 数据宽度 | 全部 |
 
 控件类型覆盖情况：
@@ -96,6 +100,8 @@ mcp_server.py    stdio JSON-RPC MCP 服务（6 个工具）
 tools/
   probe_pages.py  按描述查控件 / 改字段 / 另存（命令行）
   set_field.py    按描述改任意单个字段
+  batch_digits.py 批量改小数点位数（按描述子串 + 腔号过滤）
+  digits_report.py 统计控件当前格式（位数/上下限分组）
   probe_container.py  容器解包/打包一致性自检
   test_mcp.py     MCP 冒烟测试（走 stdio 全链路）
   dump_head.py / dump_obj.py / trace_*.py  窗口与控件解析轨迹诊断
