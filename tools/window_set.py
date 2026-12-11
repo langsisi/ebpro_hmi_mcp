@@ -105,6 +105,9 @@ def main() -> int:
             new_left = (left + right) // 2 - width // 2
             doc.set(w, "rect.left", new_left)
             doc.set(w, "rect.right", new_left + width)
+            # 文本起点必须跟随新的左边界，否则文本区被挤窄、右侧字符会被裁掉
+            if "placeholder0.lx" in w.fields:
+                doc.set(w, "placeholder0.lx", new_left)
     print(f"实际修改 {changed} 个控件")
     print("保存:", doc.save(out_path))
     return 0

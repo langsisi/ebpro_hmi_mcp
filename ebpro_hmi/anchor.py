@@ -18,7 +18,7 @@ from typing import Iterator
 
 from .carchive import CArchiveError, Reader
 from .container import ContainerInfo
-from .fields import CODEC_CSTRINGW, Field
+from .fields import CODEC_CSTRINGW, CODEC_I32, CODEC_U8, Field
 from .objects import (
     CBaseObjectData,
     CPartObject,
@@ -290,7 +290,27 @@ def _make_widget(part: CPartObject, offset: int, stream: bytes | None = None) ->
                     text = stream[pos + 4 : pos + 4 + n * 2].decode("utf-16-le", errors="ignore")
                     if PLACEHOLDER_RE.match(text):
                         path = f"placeholder{idx}"
-                        fields[path] = Field(path, pos, pos + 4 + n * 2, CODEC_CSTRINGW, text)
+                        end = pos + 4 + n * 2
+                        fields[path] = Field(path, pos, end, CODEC_CSTRINGW, text)
+                        # 紧随其后的状态标签属性：字型名(CStringW) + 字号(u8) + lx/ly/tcol(i32×3) + 对齐(u8)
+                        if stream[end : end + 3] == CSTRINGW_MAGIC:
+                            fsize_len = stream[end + 3]
+                            base = end + 4 + fsize_len * 2
+                            if base + 14 <= len(stream):
+                                fields[f"{path}.fsize"] = Field(
+                                    f"{path}.fsize", base, base + 1, CODEC_U8, stream[base]
+                                )
+                                fields[f"{path}.lx"] = Field(
+                                    f"{path}.lx", base + 1, base + 5, CODEC_I32,
+                                    int.from_bytes(stream[base + 1 : base + 5], "little", signed=True),
+                                )
+                                fields[f"{path}.ly"] = Field(
+                                    f"{path}.ly", base + 5, base + 9, CODEC_I32,
+                                    int.from_bytes(stream[base + 5 : base + 9], "little", signed=True),
+                                )
+                                fields[f"{path}.align"] = Field(
+                                    f"{path}.align", base + 13, base + 14, CODEC_U8, stream[base + 13]
+                                )
                         idx += 1
                 pos = stream.find(CSTRINGW_MAGIC, pos + 1)
     return Widget(
