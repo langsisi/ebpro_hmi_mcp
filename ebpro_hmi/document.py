@@ -24,6 +24,7 @@ class DocumentError(ValueError):
 @dataclass
 class _Edit:
     description: str
+    address: str = ""
     fields: dict[str, tuple[Field, Any]] = dc_field(default_factory=dict)
 
 
@@ -70,7 +71,10 @@ class Document:
             raise DocumentError(f"控件没有字段 {name!r}，可用: {sorted(widget.fields)}")
         field = widget.fields[name]
         field.encode(value)  # 立即校验编码
-        edit = self.edits.setdefault(widget.offset, _Edit(widget.description))
+        edit = self.edits.setdefault(
+            widget.offset,
+            _Edit(widget.description, widget.addresses[0] if widget.addresses else ""),
+        )
         edit.fields[name] = (field, value)
 
     def set_tag(self, widget: Widget, slot: int, tag: str) -> None:
@@ -120,7 +124,8 @@ class Document:
 
     def _verify(self, new_stream: bytes) -> None:
         delta = len(new_stream) - len(self.stream)
-        for offset, edit in self.edits.items():
+        cum = 0  # 前面控件因字段变长/变短造成的累计位移
+        for offset, edit in sorted(self.edits.items()):
             new_desc = edit.fields.get("description", (None, edit.description))[1]
             if new_desc:
                 hits = anchor.locate_by_text(new_stream, self.info, new_desc, limit=50)
@@ -128,12 +133,17 @@ class Document:
                     raise DocumentError(f"改写后找不到控件（描述={new_desc!r}）")
                 target = min(hits, key=lambda w: abs(w.offset - offset))
             else:
-                # 控件没有描述：按偏移重新解析
-                target = anchor.parse_at(new_stream, self.info, offset) or anchor.parse_at(
-                    new_stream, self.info, offset + delta
-                )
+                # 控件没有描述：按"原偏移 + 累计位移"重新解析
+                target = None
+                for shift in (0, -2, 2, -4, 4, -8, 8, -16, 16):
+                    candidate = anchor.parse_at(new_stream, self.info, offset + cum + shift)
+                    if candidate is not None:
+                        target = candidate
+                        break
                 if target is None:
-                    raise DocumentError(f"改写后无法在偏移 0x{offset:X} 重新解析控件")
+                    raise DocumentError(
+                        f"改写后无法定位控件（偏移 0x{offset:X} 累计位移 {cum} 地址={edit.address!r}）"
+                    )
             for name, (_field, value) in edit.fields.items():
                 actual = target.fields[name].value if name in target.fields else None
                 expected = tuple(value) if isinstance(value, tuple) else value
@@ -141,3 +151,4 @@ class Document:
                     raise DocumentError(
                         f"改写后字段不一致: 描述={new_desc!r} 字段={name} 期望={value!r} 实际={actual!r}"
                     )
+            cum += sum(len(f.encode(v)) - (f.end - f.start) for f, v in edit.fields.values())
